@@ -1,0 +1,29 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/*.egg-info/
+
+# Frontend
+**/node_modules/
+**/dist/
+**/coverage/
+
+# Sensitive backups and local data
+**/backups/
+**/*.log*
+**/*.db
+**/*.sqlite*
+**/*.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db
