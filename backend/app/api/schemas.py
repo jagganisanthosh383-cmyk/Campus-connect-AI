@@ -47,6 +47,16 @@ PhoneNumber = Annotated[
         pattern=r"^\+?[0-9][0-9\s().-]*$",
     ),
 ]
+MobileNumber = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=9,
+        max_length=16,
+        pattern=r"^\+[1-9][0-9]{7,14}$",
+    ),
+]
+OtpCode = Annotated[str, StringConstraints(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")]
 DepartmentCode = Annotated[
     str,
     StringConstraints(
@@ -174,6 +184,38 @@ class LoginRequest(BaseModel):
 
     email: EmailStr
     password: PasswordInput
+
+
+class MobileOtpRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mobile_number: MobileNumber
+
+
+class MobileOtpVerify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mobile_number: MobileNumber
+    otp: OtpCode
+
+
+class MobileVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mobile_number: MobileNumber
+    current_password: PasswordInput
+
+
+class MobileVerificationConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mobile_number: MobileNumber
+    otp: OtpCode
+
+
+class MobileStatusResponse(BaseModel):
+    mobile_number: str | None
+    verified: bool
 
 
 class TokenResponse(BaseModel):

@@ -93,7 +93,8 @@ function renderAdmin() {
 }
 
 async function openReports(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText('Campus email'), 'admin@college.edu')
+  await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+  await user.type(screen.getByLabelText('Gmail or college email'), 'admin@college.edu')
   await user.type(screen.getByLabelText('Password'), 'secure-password')
   await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
   const section = (await screen.findByRole('heading', { name: 'Attendance Management' })).closest('section')!
@@ -102,7 +103,8 @@ async function openReports(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openAssessmentReports(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText('Campus email'), 'admin@college.edu')
+  await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+  await user.type(screen.getByLabelText('Gmail or college email'), 'admin@college.edu')
   await user.type(screen.getByLabelText('Password'), 'secure-password')
   await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
   const section = (await screen.findByRole('heading', { name: 'Assessment and marks reports' })).closest('section')!

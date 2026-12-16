@@ -1,11 +1,12 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta, time, timezone
+import hmac
 import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,6 +53,11 @@ from app.api.schemas import (
     FacultyOwnProfileResponse,
     FacultySubjectResponse,
     LoginRequest,
+    MobileOtpRequest,
+    MobileOtpVerify,
+    MobileStatusResponse,
+    MobileVerificationConfirm,
+    MobileVerificationRequest,
     ManagedAccountCreate,
     MarkCreate,
     MarkResponse,
@@ -83,7 +89,15 @@ from app.analytics import (
     risk_category_counts,
 )
 from app.core.config import get_settings
-from app.core.auth_support import auth_limiter, send_password_reset_email, token_digest, utc_now
+from app.core.auth_support import (
+    auth_limiter,
+    client_ip,
+    send_password_reset_email,
+    shared_auth_limiter,
+    token_digest,
+    utc_now,
+)
+from app.core.sms_delivery import get_sms_provider
 from app.core.security import (
     DUMMY_PASSWORD_HASH,
     create_access_token,
@@ -105,6 +119,7 @@ from app.models.entities import (
     FacultyAssignment,
     FacultyProfile,
     Mark,
+    MobileOtpChallenge,
     Semester,
     StudentProfile,
     StudyPlan,
@@ -184,6 +199,40 @@ def _invalid_login() -> HTTPException:
         detail="Invalid email or password",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def _mobile_otp_digest(challenge_id: UUID, user_id: UUID, mobile_number: str, otp: str) -> str:
+    key = get_settings().auth_secret_key.get_secret_value().encode("utf-8")
+    material = f"mobile-otp:{challenge_id}:{user_id}:{mobile_number}:{otp}".encode("utf-8")
+    return hmac.new(key, material, "sha256").hexdigest()
+
+
+def _invalid_mobile_otp() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code")
+
+
+def _new_mobile_challenge(
+    db: Session, user: User, mobile_number: str, purpose: str
+) -> tuple[MobileOtpChallenge, str]:
+    created_at = utc_now()
+    db.query(MobileOtpChallenge).filter(
+        MobileOtpChallenge.user_id == user.id,
+        MobileOtpChallenge.purpose == purpose,
+        MobileOtpChallenge.consumed_at.is_(None),
+        MobileOtpChallenge.revoked_at.is_(None),
+    ).update({MobileOtpChallenge.revoked_at: created_at}, synchronize_session=False)
+    challenge = MobileOtpChallenge(
+        id=UUID(bytes=secrets.token_bytes(16), version=4),
+        user_id=user.id,
+        mobile_number=mobile_number,
+        purpose=purpose,
+        code_digest="",
+        expires_at=created_at + timedelta(minutes=5),
+    )
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    challenge.code_digest = _mobile_otp_digest(challenge.id, user.id, mobile_number, otp)
+    db.add(challenge)
+    return challenge, otp
 
 
 def _ensure_academic_references(
@@ -1000,6 +1049,361 @@ def register_student(
             detail="Email or roll number is already registered",
         ) from exc
     return user
+
+
+@router.post(
+    "/auth/mobile/request-otp",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["authentication"],
+)
+def request_mobile_login_otp(
+    payload: MobileOtpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    settings = get_settings()
+    mobile_number = payload.mobile_number.strip()
+    ip_key = client_ip(request, settings)
+    shared_auth_limiter.consume(
+        db, "mobile_otp_request_ip", ip_key,
+        settings.auth_mobile_otp_requests_per_window,
+        settings.auth_mobile_otp_request_window_seconds,
+    )
+    shared_auth_limiter.consume(
+        db, "mobile_otp_request_number", mobile_number,
+        settings.auth_mobile_otp_requests_per_window,
+        settings.auth_mobile_otp_request_window_seconds,
+    )
+    now = utc_now()
+    user = db.scalar(
+        select(User).where(
+            User.mobile_number == mobile_number,
+            User.mobile_verified_at.is_not(None),
+            User.is_active.is_(True),
+        ).with_for_update()
+    )
+    duplicate_number = user is not None and db.scalar(
+        select(User.id).where(User.mobile_number == mobile_number, User.id != user.id)
+    ) is not None
+    if user is not None and not duplicate_number:
+        try:
+            cooldown_started = shared_auth_limiter.consume(
+                db, "mobile_otp_resend", mobile_number, 1,
+                settings.auth_mobile_otp_resend_cooldown_seconds,
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+        else:
+            challenge, otp = _new_mobile_challenge(db, user, mobile_number, "mobile_login")
+            db.commit()
+            try:
+                get_sms_provider(settings).send(
+                    mobile_number,
+                    f"Your CampusConnect sign-in code is {otp}. It expires in 5 minutes.",
+                )
+            except Exception:
+                db.query(MobileOtpChallenge).filter(
+                    MobileOtpChallenge.id == challenge.id,
+                    MobileOtpChallenge.consumed_at.is_(None),
+                ).update({MobileOtpChallenge.revoked_at: utc_now()}, synchronize_session=False)
+                db.commit()
+                shared_auth_limiter.clear_reservation(
+                    db, "mobile_otp_resend", mobile_number, cooldown_started
+                )
+                db.commit()
+    return {"detail": "If the mobile account is eligible, a sign-in code will be sent."}
+
+
+@router.post(
+    "/auth/mobile/verify-otp",
+    response_model=TokenResponse,
+    tags=["authentication"],
+)
+def verify_mobile_login_otp(
+    payload: MobileOtpVerify,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    settings = get_settings()
+    mobile_number = payload.mobile_number.strip()
+    ip_key = client_ip(request, settings)
+    shared_auth_limiter.consume(
+        db, "mobile_otp_verify_ip", ip_key,
+        settings.auth_mobile_otp_verifications_per_window,
+        settings.auth_mobile_otp_verification_window_seconds,
+    )
+    shared_auth_limiter.consume(
+        db, "mobile_otp_verify_number", mobile_number,
+        settings.auth_mobile_otp_verifications_per_window,
+        settings.auth_mobile_otp_verification_window_seconds,
+    )
+    user = db.scalar(
+        select(User).where(
+            User.mobile_number == mobile_number,
+            User.mobile_verified_at.is_not(None),
+            User.is_active.is_(True),
+        )
+    )
+    challenge = None
+    if user is not None:
+        challenge = db.scalar(
+            select(MobileOtpChallenge)
+            .where(
+                MobileOtpChallenge.user_id == user.id,
+                MobileOtpChallenge.mobile_number == mobile_number,
+                MobileOtpChallenge.purpose == "mobile_login",
+                MobileOtpChallenge.consumed_at.is_(None),
+                MobileOtpChallenge.revoked_at.is_(None),
+            )
+            .order_by(MobileOtpChallenge.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    if challenge is None:
+        hmac.compare_digest(
+            _mobile_otp_digest(UUID(int=0), user.id if user else UUID(int=0), mobile_number, payload.otp),
+            "0" * 64,
+        )
+        raise _invalid_mobile_otp()
+    now = utc_now()
+    candidate = _mobile_otp_digest(challenge.id, user.id, mobile_number, payload.otp)
+    if not hmac.compare_digest(candidate, challenge.code_digest):
+        db.execute(
+            update(MobileOtpChallenge)
+            .where(
+                MobileOtpChallenge.id == challenge.id,
+                MobileOtpChallenge.code_digest != candidate,
+                MobileOtpChallenge.consumed_at.is_(None),
+                MobileOtpChallenge.revoked_at.is_(None),
+                MobileOtpChallenge.expires_at > now,
+                MobileOtpChallenge.attempts < settings.auth_mobile_otp_max_attempts,
+            )
+            .values(attempts=MobileOtpChallenge.attempts + 1)
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(
+            update(MobileOtpChallenge)
+            .where(
+                MobileOtpChallenge.id == challenge.id,
+                MobileOtpChallenge.attempts >= settings.auth_mobile_otp_max_attempts,
+                MobileOtpChallenge.consumed_at.is_(None),
+                MobileOtpChallenge.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        raise _invalid_mobile_otp()
+
+    consumed = db.execute(
+        update(MobileOtpChallenge)
+        .where(
+            MobileOtpChallenge.id == challenge.id,
+            MobileOtpChallenge.code_digest == candidate,
+            MobileOtpChallenge.consumed_at.is_(None),
+            MobileOtpChallenge.revoked_at.is_(None),
+            MobileOtpChallenge.expires_at > now,
+            MobileOtpChallenge.attempts < settings.auth_mobile_otp_max_attempts,
+        )
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if consumed.rowcount != 1:
+        db.commit()
+        raise _invalid_mobile_otp()
+    token_response = _issue_session(db, user)
+    _audit_auth(db, user.id, "auth.mobile_login_succeeded", {"result": "success"})
+    db.commit()
+    return token_response
+
+
+@router.get(
+    "/auth/mobile/status",
+    response_model=MobileStatusResponse,
+    tags=["authentication"],
+)
+def read_mobile_status(user: User = Depends(get_current_user)) -> MobileStatusResponse:
+    return MobileStatusResponse(
+        mobile_number=user.mobile_number,
+        verified=user.mobile_number is not None and user.mobile_verified_at is not None,
+    )
+
+
+@router.post(
+    "/auth/mobile/verification/request",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["authentication"],
+)
+def request_mobile_verification(
+    payload: MobileVerificationRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    settings = get_settings()
+    if user.must_change_password:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Change your initial password to continue")
+    user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
+    mobile_number = payload.mobile_number.strip()
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    duplicate_number = db.scalar(
+        select(User.id).where(User.mobile_number == mobile_number, User.id != user.id)
+    ) is not None
+    ip_key = client_ip(request, settings)
+    shared_auth_limiter.consume(
+        db, "mobile_verify_ip", ip_key,
+        settings.auth_mobile_otp_requests_per_window,
+        settings.auth_mobile_otp_request_window_seconds,
+    )
+    shared_auth_limiter.consume(
+        db, "mobile_verify_user", str(user.id),
+        settings.auth_mobile_otp_requests_per_window,
+        settings.auth_mobile_otp_request_window_seconds,
+    )
+    if duplicate_number:
+        response = {"detail": "If the number is available, a verification code will be sent."}
+        if settings.sms_provider == "mock":
+            response["delivery_mode"] = "mock"
+        return response
+    now = utc_now()
+    cooldown_started = shared_auth_limiter.consume(
+        db, "mobile_verify_resend", str(user.id), 1,
+        settings.auth_mobile_otp_resend_cooldown_seconds,
+    )
+    challenge, otp = _new_mobile_challenge(db, user, mobile_number, "mobile_verify")
+    db.commit()
+    try:
+        get_sms_provider(settings).send(
+            mobile_number,
+            f"Your CampusConnect mobile verification code is {otp}. It expires in 5 minutes.",
+        )
+    except Exception:
+        db.query(MobileOtpChallenge).filter(
+            MobileOtpChallenge.id == challenge.id,
+            MobileOtpChallenge.consumed_at.is_(None),
+        ).update({MobileOtpChallenge.revoked_at: utc_now()}, synchronize_session=False)
+        db.commit()
+        shared_auth_limiter.clear_reservation(
+            db, "mobile_verify_resend", str(user.id), cooldown_started
+        )
+        db.commit()
+    response = {"detail": "If the number is available, a verification code will be sent."}
+    if settings.sms_provider == "mock":
+        # This is configuration metadata only; the OTP remains in the mock provider's
+        # in-process capture and is never returned by the API.
+        response["delivery_mode"] = "mock"
+    return response
+
+
+@router.post(
+    "/auth/mobile/verification/confirm",
+    tags=["authentication"],
+)
+def confirm_mobile_verification(
+    payload: MobileVerificationConfirm,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    settings = get_settings()
+    if user.must_change_password:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Change your initial password to continue")
+    user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
+    mobile_number = payload.mobile_number.strip()
+    ip_key = client_ip(request, settings)
+    shared_auth_limiter.consume(
+        db, "mobile_verify_code_ip", ip_key,
+        settings.auth_mobile_otp_verifications_per_window,
+        settings.auth_mobile_otp_verification_window_seconds,
+    )
+    shared_auth_limiter.consume(
+        db, "mobile_verify_code_user", str(user.id),
+        settings.auth_mobile_otp_verifications_per_window,
+        settings.auth_mobile_otp_verification_window_seconds,
+    )
+    challenge = db.scalar(
+        select(MobileOtpChallenge)
+        .where(
+            MobileOtpChallenge.user_id == user.id,
+            MobileOtpChallenge.mobile_number == mobile_number,
+            MobileOtpChallenge.purpose == "mobile_verify",
+            MobileOtpChallenge.consumed_at.is_(None),
+            MobileOtpChallenge.revoked_at.is_(None),
+        )
+        .order_by(MobileOtpChallenge.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if challenge is None:
+        raise _invalid_mobile_otp()
+    now = utc_now()
+    candidate = _mobile_otp_digest(challenge.id, user.id, mobile_number, payload.otp)
+    if not hmac.compare_digest(candidate, challenge.code_digest):
+        db.execute(
+            update(MobileOtpChallenge)
+            .where(
+                MobileOtpChallenge.id == challenge.id,
+                MobileOtpChallenge.code_digest != candidate,
+                MobileOtpChallenge.consumed_at.is_(None),
+                MobileOtpChallenge.revoked_at.is_(None),
+                MobileOtpChallenge.expires_at > now,
+                MobileOtpChallenge.attempts < settings.auth_mobile_otp_max_attempts,
+            )
+            .values(attempts=MobileOtpChallenge.attempts + 1)
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(
+            update(MobileOtpChallenge)
+            .where(
+                MobileOtpChallenge.id == challenge.id,
+                MobileOtpChallenge.attempts >= settings.auth_mobile_otp_max_attempts,
+                MobileOtpChallenge.consumed_at.is_(None),
+                MobileOtpChallenge.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        raise _invalid_mobile_otp()
+
+    consumed = db.execute(
+        update(MobileOtpChallenge)
+        .where(
+            MobileOtpChallenge.id == challenge.id,
+            MobileOtpChallenge.code_digest == candidate,
+            MobileOtpChallenge.consumed_at.is_(None),
+            MobileOtpChallenge.revoked_at.is_(None),
+            MobileOtpChallenge.expires_at > now,
+            MobileOtpChallenge.attempts < settings.auth_mobile_otp_max_attempts,
+        )
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if consumed.rowcount != 1:
+        db.commit()
+        raise _invalid_mobile_otp()
+    duplicate = db.scalar(
+        select(User.id).where(User.mobile_number == mobile_number, User.id != user.id)
+    )
+    if duplicate is not None:
+        challenge.revoked_at = now
+        db.commit()
+        raise _invalid_mobile_otp()
+    try:
+        user.mobile_number = mobile_number
+        user.mobile_verified_at = now
+        _audit_auth(db, user.id, "auth.mobile_number_verified", {"result": "success"})
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _invalid_mobile_otp() from exc
+    return {"detail": "Mobile number verified for sign in."}
 
 
 @router.post(

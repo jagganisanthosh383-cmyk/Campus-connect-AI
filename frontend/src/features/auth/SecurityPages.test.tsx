@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './AuthContext'
 import { LoginPage } from './LoginPage'
-import { PasswordChangePage, PasswordResetConfirmPage, PasswordResetRequestPage } from './SecurityPages'
+import { MobileVerificationPage, PasswordChangePage, PasswordResetConfirmPage, PasswordResetRequestPage } from './SecurityPages'
 
 function response(data: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => data } as Response
@@ -13,6 +13,77 @@ function response(data: unknown, status = 200) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
 describe('password security pages', () => {
+  it('shows that mock verification delivery is simulated and sends the authenticated request', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/auth/login') return Promise.resolve(response({ access_token: 'session-token', token_type: 'bearer', expires_in: 1800 }))
+      if (path === '/auth/me') return Promise.resolve(response({
+        id: 'student-1', email: 'student@college.edu', role: 'student', is_active: true,
+        must_change_password: false, created_at: '2026-01-01T00:00:00Z',
+      }))
+      if (path === '/auth/mobile/status') return Promise.resolve(response({ mobile_number: null, verified: false }))
+      if (path === '/auth/mobile/verification/request') return Promise.resolve(response({
+        detail: 'If the number is available, a verification code will be sent.', delivery_mode: 'mock',
+      }, 202))
+      return Promise.resolve(response({ detail: 'Unexpected request' }, 404))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<MemoryRouter initialEntries={['/login']}><AuthProvider><Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/student" element={<Link to="/verify-mobile">Verify mobile</Link>} />
+      <Route path="/verify-mobile" element={<MobileVerificationPage />} />
+    </Routes></AuthProvider></MemoryRouter>)
+
+    await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+    await user.type(screen.getByLabelText('Gmail or college email'), 'student@college.edu')
+    await user.type(screen.getByLabelText('Password'), 'College-password-2026!')
+    await user.click(screen.getByRole('button', { name: /Continue to campus/ }))
+    await user.click(await screen.findByRole('link', { name: 'Verify mobile' }))
+    await user.type(await screen.findByLabelText('Mobile number'), '+14155550123')
+    await user.type(screen.getByLabelText('Current password'), 'College-password-2026!')
+    await user.click(screen.getByRole('button', { name: 'Send verification OTP' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Mock SMS mode is active: no real text is sent')
+    const requestCall = fetchMock.mock.calls.find(([url]) => new URL(String(url)).pathname === '/auth/mobile/verification/request')
+    expect(JSON.parse(requestCall?.[1]?.body as string)).toEqual({
+      mobile_number: '+14155550123', current_password: 'College-password-2026!',
+    })
+    expect(new Headers(requestCall?.[1]?.headers).get('Authorization')).toBe('Bearer session-token')
+  })
+
+  it('explains verification request cooldown instead of showing a generic failure', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/auth/login') return Promise.resolve(response({ access_token: 'session-token', token_type: 'bearer', expires_in: 1800 }))
+      if (path === '/auth/me') return Promise.resolve(response({
+        id: 'student-1', email: 'student@college.edu', role: 'student', is_active: true,
+        must_change_password: false, created_at: '2026-01-01T00:00:00Z',
+      }))
+      if (path === '/auth/mobile/status') return Promise.resolve(response({ mobile_number: null, verified: false }))
+      if (path === '/auth/mobile/verification/request') return Promise.resolve(response({ detail: 'Too many requests. Please try again shortly.' }, 429))
+      return Promise.resolve(response({ detail: 'Unexpected request' }, 404))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<MemoryRouter initialEntries={['/login']}><AuthProvider><Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/student" element={<Link to="/verify-mobile">Verify mobile</Link>} />
+      <Route path="/verify-mobile" element={<MobileVerificationPage />} />
+    </Routes></AuthProvider></MemoryRouter>)
+
+    await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+    await user.type(screen.getByLabelText('Gmail or college email'), 'student@college.edu')
+    await user.type(screen.getByLabelText('Password'), 'College-password-2026!')
+    await user.click(screen.getByRole('button', { name: /Continue to campus/ }))
+    await user.click(await screen.findByRole('link', { name: 'Verify mobile' }))
+    await user.type(await screen.findByLabelText('Mobile number'), '+14155550123')
+    await user.type(screen.getByLabelText('Current password'), 'College-password-2026!')
+    await user.click(screen.getByRole('button', { name: 'Send verification OTP' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many verification requests. Please wait before requesting another code.')
+  })
+
   it('routes first-login users through password change and accepts only the replacement session', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, _options?: RequestInit) => {
       const path = new URL(String(input)).pathname
@@ -35,7 +106,8 @@ describe('password security pages', () => {
       <Route path="/student" element={<h1>Student workspace ready</h1>} />
     </Routes></AuthProvider></MemoryRouter>)
 
-    await user.type(screen.getByLabelText('Campus email'), 'student@college.edu')
+    await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+    await user.type(screen.getByLabelText('Gmail or college email'), 'student@college.edu')
     await user.type(screen.getByLabelText('Password'), 'Temporary-password-2026!')
     await user.click(screen.getByRole('button', { name: /Continue to campus/ }))
     expect(await screen.findByRole('heading', { name: /Choose your private password/ })).toBeInTheDocument()

@@ -648,6 +648,106 @@ button:disabled { cursor: wait; }
   .analytics-error { align-items: flex-start; flex-direction: column; }
 }
 
+/* CampusConnect ERP workspace system */
+:root {
+  --navy: #111f38;
+  --canvas: #f4f6fa;
+  --ink: #1d2939;
+  --muted: #66758a;
+  --line: #e4e9f1;
+  --blue: #315fbd;
+  --green: #16815d;
+  --amber: #a56812;
+  --red: #b54742;
+}
+body { color: var(--ink); background: var(--canvas); }
+.workspace-app { grid-template-columns: 256px minmax(0,1fr); background: var(--canvas); }
+.workspace-sidebar { padding: 24px 16px 16px; background: #111f38; }
+.workspace-campus { margin-top: 30px; border-radius: 10px; }
+.workspace-nav { gap: 5px; }
+.workspace-nav a { min-height: 42px; border-radius: 8px; font-size: 12px; }
+.workspace-nav a:hover,.workspace-nav a:focus-visible { background: rgba(255,255,255,.1); }
+.workspace-topbar { height: 70px; background: rgba(255,255,255,.97); }
+.workspace-breadcrumb { font-size: 12px; }
+.workspace-profile-copy strong { font-size: 12px; }
+.workspace-profile-copy small { font-size: 11px; }
+.workspace-content { padding-top: 34px; padding-bottom: 32px; }
+.workspace-page-heading h1 { color: #192a43; font-size: clamp(28px,2.8vw,36px); }
+.workspace-page-heading > div > p:last-child { font-size: 14px; }
+.workspace-overline,.workspace-section-heading .workspace-overline { font-size: 10px; }
+.workspace-stat-grid { gap: 14px; }
+.workspace-stat-grid article { min-height: 92px; padding: 18px; border-radius: 12px; box-shadow: 0 4px 16px rgba(21,40,75,.035); }
+.workspace-stat-icon { width: 40px; height: 40px; border-radius: 10px; }
+.workspace-stat-grid small { font-size: 11px; }
+.workspace-stat-grid strong { font-size: 26px; }
+.workspace-account-section,.workspace-content .student-dashboard-panel,.workspace-content .faculty-dashboard-panel,.workspace-content .faculty-tool-panel { border-radius: 12px; box-shadow: 0 4px 18px rgba(21,40,75,.035); }
+.workspace-section-heading h2 { font-size: 18px; }
+.workspace-table-wrap { border-radius: 9px; }
+.workspace-account-table th { padding: 12px 14px; font-size: 11px; letter-spacing: .025em; }
+.workspace-account-table td { padding: 12px 14px; font-size: 12px; }
+.workspace-role-tag,.workspace-status-tag { font-size: 10px; }
+.workspace-module { margin-top: 28px; }
+.workspace-collapse-toggle { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border: 1px solid #e2e7ef; border-radius: 8px; color: #344258; background: #fff; }
+.workspace-sidebar-collapsed { grid-template-columns: 82px minmax(0,1fr); }
+.workspace-sidebar-collapsed .workspace-sidebar { align-items: center; padding-right: 10px; padding-left: 10px; }
+.workspace-sidebar-collapsed .workspace-brand { padding: 0; }
+.workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: none; }
+.workspace-sidebar-collapsed .workspace-campus { justify-content: center; margin: 26px 0 20px; padding: 8px; }
+.workspace-sidebar-collapsed .workspace-nav { width: 100%; }
+.workspace-sidebar-collapsed .workspace-nav a { justify-content: center; padding: 0; }
+.workspace-collapse-toggle:focus-visible,.workspace-menu-toggle:focus-visible,.workspace-profile-menu summary:focus-visible { outline: 3px solid rgba(49,95,189,.25); outline-offset: 2px; }
+.workspace-app :is(button,input,select,textarea) { border-radius: 8px; }
+.workspace-app :is(input,select,textarea) { min-height: 40px; }
+.workspace-app .button-primary { background: var(--blue); }
+.workspace-app .button-primary:hover:not(:disabled) { background: #264e9c; }
+.workspace-app :is(.student-empty-state,.faculty-empty-state) { color: #68778c; }
+.workspace-content .student-statistics article,.workspace-content .faculty-stat-card { border-radius: 11px; }
+.workspace-content .student-dashboard-panel,.workspace-content .faculty-dashboard-panel,.workspace-content .faculty-tool-panel { padding: clamp(18px,2.5vw,26px); }
+.workspace-content .student-panel-heading h2,.workspace-content .faculty-panel-heading h2 { font-size: 19px; }
+.workspace-content .student-dashboard-grid,.workspace-content .faculty-dashboard-grid { gap: 18px; }
+.workspace-content .student-welcome,.workspace-content .faculty-welcome { padding: clamp(20px,3vw,32px); border-radius: 14px; }
+.workspace-content .student-welcome h1,.workspace-content .faculty-welcome h1 { font-size: clamp(27px,3vw,36px); }
+.workspace-content .student-statistics p,.workspace-content .faculty-stat-card p { font-size: 12px; }
+.workspace-content .student-statistics strong,.workspace-content .faculty-stat-card strong { font-size: 24px; }
+.workspace-content :is(.student-subject-list,.student-result-list,.faculty-subject-list,.faculty-timetable-list) li { border-radius: 9px; }
+.workspace-content :is(.student-subject-list,.student-result-list,.faculty-subject-list) { gap: 10px; }
+.workspace-content :is(.student-result-list,.faculty-timetable-list) { gap: 8px; }
+.workspace-content .student-dashboard-panel[id],.workspace-content .faculty-dashboard-panel { scroll-margin-top: 90px; }
+.workspace-app :is(table th,table td) { font-size: 12px; }
+.workspace-app :is(.student-table-wrap,.faculty-mark-table-wrap,.attendance-table-wrap,.enrollment-table-wrap,.timetable-table-wrap,.audit-table-wrap) { max-width: 100%; overflow-x: auto; }
+.login-method-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin-top: 25px; padding: 5px; border: 1px solid #e4e9f1; border-radius: 10px; background: #f5f7fa; }
+.login-method-tabs button { display: inline-flex; min-width: 0; min-height: 40px; align-items: center; justify-content: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 7px; color: #65748a; background: transparent; font-size: 11px; font-weight: 650; }
+.login-method-tabs button.is-selected { color: #244d94; background: #fff; box-shadow: 0 1px 4px rgba(24,42,72,.1); }
+.login-method-tabs button:focus-visible,.login-text-button:focus-visible { outline: 3px solid rgba(49,95,189,.25); outline-offset: 2px; }
+.login-otp-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.login-text-button { padding: 5px 0; border: 0; color: #315fbd; background: transparent; font-size: 11px; font-weight: 650; }
+.login-text-button:hover:not(:disabled) { color: #21488f; text-decoration: underline; }
+.login-text-button:disabled { color: #9ba7b8; cursor: default; }
+.login-otp-notice,.mobile-verified-note { margin: -6px 0 0; padding: 10px 12px; border: 1px solid #cfe6d8; border-radius: 8px; color: #226448; background: #f2faf4; font-size: 11px; line-height: 1.5; }
+.mobile-otp-destination { margin: 0; color: #5f6e83; font-size: 12px; }
+.mobile-resend { align-self: center; }
+.workspace-profile-dropdown a { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 9px; border-radius: 5px; color: #354258; background: #f4f6fa; text-decoration: none; font-size: 10px; }
+.workspace-profile-dropdown a:hover { color: #244d94; background: #edf3fc; }
+@media (max-width:560px) {
+  .login-method-tabs button { gap: 5px; padding: 0 5px; font-size: 10px; }
+  .login-method-tabs button svg { width: 14px; }
+}
+@media (max-width:1050px) {
+  .workspace-app,.workspace-sidebar-collapsed { grid-template-columns: 220px minmax(0,1fr); }
+  .workspace-sidebar-collapsed .workspace-sidebar { align-items: stretch; padding-right: 11px; padding-left: 11px; }
+  .workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: initial; }
+  .workspace-sidebar-collapsed .workspace-nav a { justify-content: flex-start; padding: 0 11px; }
+}
+@media (max-width:760px) {
+  .workspace-collapse-toggle { display: none; }
+  .workspace-sidebar-collapsed,.workspace-app { display: block; }
+  .workspace-sidebar-collapsed .workspace-sidebar { align-items: stretch; padding: 22px 15px 14px; }
+  .workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: initial; }
+  .workspace-sidebar-collapsed .workspace-nav a { justify-content: flex-start; padding: 0 11px; }
+  .workspace-topbar { height: 64px; }
+}
+@media (prefers-reduced-motion: reduce) { .workspace-sidebar { transition: none; } }
+
 /* Campus ERP workspace shell */
 :root {
   color: #263246;
@@ -784,4 +884,54 @@ body { color: #263246; background: var(--canvas); }
   .workspace-stat-grid small { font-size: 8px; }
   .workspace-account-section { padding: 12px; }
   .workspace-footer { font-size: 8px; }
+}
+
+/* Final workspace overrides keep the ERP system ahead of component defaults. */
+.workspace-app { grid-template-columns: 256px minmax(0,1fr); }
+.workspace-sidebar { padding: 24px 16px 16px; background: #111f38; }
+.workspace-nav { gap: 5px; }
+.workspace-nav a { min-height: 42px; border-radius: 8px; font-size: 12px; }
+.workspace-topbar { height: 70px; }
+.workspace-breadcrumb { font-size: 12px; }
+.workspace-content { padding-top: 34px; padding-bottom: 32px; }
+.workspace-page-heading h1 { color: #192a43; font-size: clamp(28px,2.8vw,36px); }
+.workspace-page-heading > div > p:last-child { font-size: 14px; }
+.workspace-stat-grid { gap: 14px; }
+.workspace-stat-grid article { min-height: 92px; padding: 18px; border-radius: 12px; box-shadow: 0 4px 16px rgba(21,40,75,.035); }
+.workspace-stat-icon { width: 40px; height: 40px; border-radius: 10px; }
+.workspace-stat-grid small { font-size: 11px; }
+.workspace-stat-grid strong { font-size: 26px; }
+.workspace-account-section,.workspace-content .student-dashboard-panel,.workspace-content .faculty-dashboard-panel,.workspace-content .faculty-tool-panel { border-radius: 12px; box-shadow: 0 4px 18px rgba(21,40,75,.035); }
+.workspace-section-heading h2 { font-size: 18px; }
+.workspace-account-table th { padding: 12px 14px; font-size: 11px; }
+.workspace-account-table td { padding: 12px 14px; font-size: 12px; }
+.workspace-module { margin-top: 28px; }
+.workspace-collapse-toggle { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border: 1px solid #e2e7ef; border-radius: 8px; color: #344258; background: #fff; }
+.workspace-sidebar-collapsed { grid-template-columns: 82px minmax(0,1fr); }
+.workspace-sidebar-collapsed .workspace-sidebar { align-items: center; padding-right: 10px; padding-left: 10px; }
+.workspace-sidebar-collapsed .workspace-brand { padding: 0; }
+.workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: none; }
+.workspace-sidebar-collapsed .workspace-campus { justify-content: center; margin: 26px 0 20px; padding: 8px; }
+.workspace-sidebar-collapsed .workspace-nav { width: 100%; }
+.workspace-sidebar-collapsed .workspace-nav a { justify-content: center; padding: 0; }
+.workspace-content .student-dashboard,.workspace-content .faculty-dashboard { margin: 0; }
+.workspace-content .student-welcome,.workspace-content .faculty-welcome { padding: clamp(20px,3vw,32px); border-radius: 14px; }
+.workspace-content .student-welcome h1,.workspace-content .faculty-welcome h1 { font-size: clamp(27px,3vw,36px); }
+.workspace-content .student-dashboard-panel,.workspace-content .faculty-dashboard-panel,.workspace-content .faculty-tool-panel { padding: clamp(18px,2.5vw,26px); }
+.workspace-content .student-panel-heading h2,.workspace-content .faculty-panel-heading h2 { font-size: 19px; }
+.workspace-content .student-dashboard-grid,.workspace-content .faculty-dashboard-grid { gap: 18px; }
+.workspace-app :is(.student-table-wrap,.faculty-mark-table-wrap,.attendance-table-wrap,.enrollment-table-wrap,.timetable-table-wrap,.audit-table-wrap) { max-width: 100%; overflow-x: auto; }
+@media (max-width:1050px) {
+  .workspace-app,.workspace-sidebar-collapsed { grid-template-columns: 220px minmax(0,1fr); }
+  .workspace-sidebar-collapsed .workspace-sidebar { align-items: stretch; padding-right: 11px; padding-left: 11px; }
+  .workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: initial; }
+  .workspace-sidebar-collapsed .workspace-nav a { justify-content: flex-start; padding: 0 11px; }
+}
+@media (max-width:760px) {
+  .workspace-collapse-toggle { display: none; }
+  .workspace-sidebar-collapsed,.workspace-app { display: block; }
+  .workspace-sidebar-collapsed .workspace-sidebar { align-items: stretch; padding: 22px 15px 14px; }
+  .workspace-sidebar-collapsed .workspace-brand .brand-lockup > span:last-child,.workspace-sidebar-collapsed .workspace-campus > span:last-child,.workspace-sidebar-collapsed .workspace-nav-label,.workspace-sidebar-collapsed .workspace-nav a span,.workspace-sidebar-collapsed .workspace-sidebar-footer { display: initial; }
+  .workspace-sidebar-collapsed .workspace-nav a { justify-content: flex-start; padding: 0 11px; }
+  .workspace-topbar { height: 64px; }
 }

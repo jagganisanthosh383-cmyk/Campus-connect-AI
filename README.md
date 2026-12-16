@@ -16,6 +16,7 @@ CampusConnect AI is a single-college management platform with a FastAPI and MySQ
 - Login success/failure, logout, password changes/resets, account creation, activation, and existing academic corrections write audit events without secrets. Admins can review filtered, paginated audit history.
 - Password recovery uses single-use, 30-minute token digests. Mail delivery is optional and uses campus SMTP configured through backend environment variables; reset requests return a generic response.
 - Failed-login limits apply per client IP and per normalized account identifier; public student registration and reset requests are also rate-limited. Request-size limits, restrictive CORS, and baseline security response headers are enabled. These limits are process-local and must be paired with gateway throttling in a multi-worker or public deployment.
+- Mobile sign-in uses unique E.164 identities that become eligible only after the signed-in user confirms the number by SMS OTP. Existing student/faculty contact numbers are not copied or trusted for authentication. OTP challenges expire after five minutes, are single-use, and store keyed HMAC digests with atomic attempt limits. OTP request, resend, and verification limits use the application database, so they are shared across API workers. A mock SMS adapter is the default outside production; it performs no network delivery and does not expose codes through an API or logs.
 
 ## Requirements
 
@@ -90,6 +91,8 @@ The CLI prompts for an email address and password twice with a hidden password p
 
 - `POST /auth/register`: public student-only registration. Send email, a 12–128 character password, roll number, department UUID, semester UUID, and admission year. The account stays inactive until an administrator verifies the enrollment claim and activates it.
 - `POST /auth/login`: JSON email/password; returns a short-lived bearer token. Incorrect credentials return the same HTTP 401 response. Missing or malformed fields return HTTP 422.
+- `POST /auth/mobile/request-otp` and `POST /auth/mobile/verify-otp`: request and verify a code for an already verified, active mobile login identity. Requests return a generic response; successful verification issues the same bearer session as email/password login.
+- Authenticated mobile setup uses `GET /auth/mobile/status`, `POST /auth/mobile/verification/request` (requires the current password), and `POST /auth/mobile/verification/confirm`. Existing profile contact numbers do not enable mobile authentication.
 - `GET /auth/me`: returns the signed-in account.
 - `POST /auth/logout` revokes the active session. `POST /auth/change-password` verifies the current password, changes it, and revokes previous sessions.
 - `POST /auth/password-reset/request` returns a generic 202 response. When SMTP is configured and the account is active, it sends a single-use reset link. `POST /auth/password-reset/confirm` consumes the link and revokes active sessions.
@@ -114,7 +117,9 @@ Send tokens in `Authorization: Bearer <token>`. Role mismatches return HTTP 403.
 - Academic management uses the existing department, semester, and subject tables; no schema migration is required. Deletes are rejected when dependent academic records exist.
 - Student management reuses the existing users and student profile tables. Migration `0005_student_profile_details` adds nullable profile name and phone fields so existing student records remain intact; hall ticket numbers reuse the unique `roll_number` field.
 - Migration `0008_auth_security_state` adds safe-default password-change and auth-version fields plus an auth-token digest table for revocable sessions and reset tokens. It does not change or remove academic records.
-- `backend/.env.example` documents optional campus SMTP and authentication throttling settings. SMTP values belong only in the private backend environment.
+- `backend/.env.example` documents optional campus SMTP, authentication throttling, and `TRUSTED_PROXY_CIDRS`. Forwarded client IP headers are honored only when the direct socket peer belongs to an explicitly trusted CIDR; without that setting, only the peer address is used. SMTP values belong only in the private backend environment.
+- Production SMS uses Twilio. Configure `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, and exactly one of `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID` in the private backend environment. Use a restricted API key that can create Messaging messages. Development and tests default to `SMS_PROVIDER=mock`.
+- Migration `0009_mobile_otp_auth` additively adds nullable unique mobile identity and verification fields to `users`, plus an indexed OTP challenge table. Migration `0010_shared_auth_rate_limits` adds only a shared fixed-window counter table. Existing users and authentication records are not rewritten. Apply migrations through the approved database change process before enabling these features; neither migration was run as part of this implementation.
 - Do not expose MySQL publicly. Use a dedicated application database account.
 
 ## Remaining production work
@@ -122,7 +127,7 @@ Send tokens in `Authorization: Bearer <token>`. Role mismatches return HTTP 403.
 - Keep `.env` private. Changing `AUTH_SECRET_KEY` invalidates all existing access tokens.
 - Serve over HTTPS outside local development.
 - Email delivery requires college SMTP settings and must be tested by campus IT. MFA and email verification are not implemented.
-- Rate limiting is per backend process; configure an upstream gateway/WAF limit before multi-worker/public operation. Add operational monitoring and validate college SMTP, HTTPS termination, and backup retention/recovery before production use.
+- Non-OTP rate limiting remains per backend process; configure an upstream gateway/WAF limit before multi-worker/public operation. OTP-specific limits are shared using the configured SQL database. Add operational monitoring and validate college SMTP, HTTPS termination, and backup retention/recovery before production use.
 - The [MySQL backup and recovery procedure](docs/mysql-backup-recovery.md) documents safe dump, verification, isolated restore testing, and recovery steps. No restore has been run against the college database.
 - The administrator workspace manages academic and account records; the faculty workspace displays assigned subjects, timetable, attendance records, and assessments. The student dashboard remains future work.
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, GraduationCap, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, GraduationCap, LayoutDashboard, LogOut, Menu, ShieldCheck, Smartphone, Users, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { UserAccount, UserRole } from '../api/types'
 import { AcademicManagement } from '../features/admin/AcademicManagement'
@@ -41,6 +41,7 @@ export function PortalPage({ role }: { role: UserRole }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const [navOpen, setNavOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const data = copy[role]
   const adminLinks = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -69,13 +70,13 @@ export function PortalPage({ role }: { role: UserRole }) {
   const links = role === 'admin' ? adminLinks : role === 'student' ? studentLinks : facultyLinks
   const signOut = () => { logout(); navigate('/login', { replace: true }) }
 
-  return <div className={`workspace-app workspace-${role}`}>
+  return <div className={`workspace-app workspace-${role}${sidebarCollapsed ? ' workspace-sidebar-collapsed' : ''}`}>
     <aside className={`workspace-sidebar${navOpen ? ' is-open' : ''}`}>
       <Link to="/" className="workspace-brand" aria-label="CampusConnect home"><Brand /></Link>
       <div className="workspace-campus"><span className="workspace-campus-mark"><GraduationCap size={17} /></span><span><strong>Campus workspace</strong><small>Academic services</small></span></div>
       <p className="workspace-nav-label">WORKSPACE</p>
       <nav className="workspace-nav" aria-label={`${data.name} navigation`}>
-        {links.map(({ id, label, icon: Icon }) => <a key={id} href={`#${id}`} onClick={() => setNavOpen(false)}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
+        {links.map(({ id, label, icon: Icon }) => <a key={id} href={`#${id}`} title={sidebarCollapsed ? label : undefined} onClick={() => setNavOpen(false)}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="workspace-sidebar-footer"><span className="workspace-status-dot" /> College services <span>•</span> Connected</div>
     </aside>
@@ -83,10 +84,11 @@ export function PortalPage({ role }: { role: UserRole }) {
     <div className="workspace-main">
       <header className="workspace-topbar">
         <button className="workspace-menu-toggle" type="button" aria-label={navOpen ? 'Close navigation' : 'Open navigation'} onClick={() => setNavOpen((open) => !open)}>{navOpen ? <X size={20} /> : <Menu size={20} />}</button>
+        <button className="workspace-collapse-toggle" type="button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={sidebarCollapsed} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}><Menu size={18} /></button>
         <div className="workspace-breadcrumb"><span>CampusConnect</span><span>/</span><strong>{data.name} workspace</strong></div>
         <details className="workspace-profile-menu">
           <summary><span className="workspace-avatar">{user?.email.slice(0, 1).toUpperCase()}</span><span className="workspace-profile-copy"><strong>{user?.email}</strong><small>{data.name}</small></span><span className="workspace-caret">⌄</span></summary>
-          <div className="workspace-profile-dropdown"><span>{user?.email}</span><button type="button" onClick={signOut}><LogOut size={16} /> Sign out</button></div>
+          <div className="workspace-profile-dropdown"><span>{user?.email}</span><Link to="/verify-mobile"><Smartphone size={16} /> Verify mobile number</Link><button type="button" onClick={signOut}><LogOut size={16} /> Sign out</button></div>
         </details>
       </header>
       <div className="workspace-content">

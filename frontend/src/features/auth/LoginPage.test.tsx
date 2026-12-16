@@ -27,9 +27,34 @@ function renderApp(initialPath = '/login') {
   return render(<MemoryRouter initialEntries={[initialPath]}><AuthProvider><AppRoutes /><TestNavigation /><ProtectedRequestButton /></AuthProvider></MemoryRouter>)
 }
 
+async function chooseEmailLogin(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Gmail + password' }))
+}
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('CampusConnect authentication', () => {
+  it('requests a mobile code and submits it to the OTP verification endpoint', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: 'If the mobile account is eligible, a sign-in code will be sent.' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Invalid or expired code' }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderApp()
+
+    await user.type(screen.getByLabelText('Mobile number'), '+14155550123')
+    await user.click(screen.getByRole('button', { name: 'Send OTP' }))
+    expect(await screen.findByLabelText('Verification code')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled()
+    await user.type(screen.getByLabelText('Verification code'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Verify OTP and Login' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('invalid or expired')
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/auth\/mobile\/request-otp$/)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ mobile_number: '+14155550123' })
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/auth\/mobile\/verify-otp$/)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ mobile_number: '+14155550123', otp: '123456' })
+  })
+
   it('posts the backend login shape, verifies /auth/me, and routes using its role', async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const path = new URL(String(input)).pathname
@@ -47,7 +72,8 @@ describe('CampusConnect authentication', () => {
     const user = userEvent.setup()
     renderApp()
 
-    await user.type(screen.getByLabelText('Campus email'), ' admin@college.edu ')
+    await chooseEmailLogin(user)
+    await user.type(screen.getByLabelText('Gmail or college email'), ' admin@college.edu ')
     await user.type(screen.getByLabelText('Password'), 'secure-password')
     await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
 
@@ -67,7 +93,8 @@ describe('CampusConnect authentication', () => {
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     renderApp()
-    await user.type(screen.getByLabelText('Campus email'), 'person@college.edu')
+    await chooseEmailLogin(user)
+    await user.type(screen.getByLabelText('Gmail or college email'), 'person@college.edu')
     await user.type(screen.getByLabelText('Password'), 'wrong-password')
     await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('make sure your account is active')
@@ -78,7 +105,8 @@ describe('CampusConnect authentication', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('network unavailable')))
     const user = userEvent.setup()
     renderApp()
-    await user.type(screen.getByLabelText('Campus email'), 'person@college.edu')
+    await chooseEmailLogin(user)
+    await user.type(screen.getByLabelText('Gmail or college email'), 'person@college.edu')
     await user.type(screen.getByLabelText('Password'), 'secure-password')
     await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Check that the backend is running')
@@ -89,8 +117,9 @@ describe('CampusConnect authentication', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     renderApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Gmail + password' }))
     fireEvent.submit(screen.getByRole('button', { name: 'Continue to campus' }).closest('form')!)
-    expect(screen.getByRole('alert')).toHaveTextContent('valid campus email')
+    expect(screen.getByRole('alert')).toHaveTextContent('valid email address')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -101,7 +130,8 @@ describe('CampusConnect authentication', () => {
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     renderApp()
-    await user.type(screen.getByLabelText('Campus email'), 'student@college.edu')
+    await chooseEmailLogin(user)
+    await user.type(screen.getByLabelText('Gmail or college email'), 'student@college.edu')
     await user.type(screen.getByLabelText('Password'), 'secure-password')
     await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
     expect(await screen.findByText('Student access')).toBeInTheDocument()
@@ -134,7 +164,8 @@ describe('CampusConnect authentication', () => {
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     renderApp()
-    await user.type(screen.getByLabelText('Campus email'), 'faculty@college.edu')
+    await chooseEmailLogin(user)
+    await user.type(screen.getByLabelText('Gmail or college email'), 'faculty@college.edu')
     await user.type(screen.getByLabelText('Password'), 'secure-password')
     await user.click(screen.getByRole('button', { name: 'Continue to campus' }))
     expect(await screen.findByRole('heading', { name: 'Welcome, Faculty Member' })).toBeInTheDocument()

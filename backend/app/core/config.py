@@ -1,4 +1,5 @@
 from functools import lru_cache
+import ipaddress
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -19,6 +20,19 @@ class Settings(BaseSettings):
     auth_registration_window_seconds: int = Field(default=300, ge=30, le=3600)
     auth_password_reset_requests_per_window: int = Field(default=5, ge=1, le=50)
     auth_password_reset_window_seconds: int = Field(default=300, ge=30, le=3600)
+    auth_mobile_otp_requests_per_window: int = Field(default=5, ge=1, le=20)
+    auth_mobile_otp_request_window_seconds: int = Field(default=900, ge=60, le=3600)
+    auth_mobile_otp_verifications_per_window: int = Field(default=10, ge=3, le=50)
+    auth_mobile_otp_verification_window_seconds: int = Field(default=900, ge=60, le=3600)
+    auth_mobile_otp_resend_cooldown_seconds: int = Field(default=60, ge=30, le=300)
+    auth_mobile_otp_max_attempts: int = Field(default=5, ge=3, le=10)
+    trusted_proxy_cidrs: list[str] = Field(default_factory=list)
+    sms_provider: str = "mock"
+    twilio_account_sid: str | None = None
+    twilio_api_key: str | None = None
+    twilio_api_secret: SecretStr = SecretStr("")
+    twilio_from_number: str | None = None
+    twilio_messaging_service_sid: str | None = None
     smtp_host: str | None = None
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_username: str | None = None
@@ -52,6 +66,19 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_HOST and SMTP_FROM_EMAIL must be configured together")
         if (self.smtp_username is None) != (not self.smtp_password.get_secret_value()):
             raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+        self.sms_provider = self.sms_provider.strip().lower()
+        if self.sms_provider not in {"mock", "twilio"}:
+            raise ValueError("SMS_PROVIDER must be either 'mock' or 'twilio'")
+        if self.app_env.lower() in {"production", "prod"} and self.sms_provider != "twilio":
+            raise ValueError("SMS_PROVIDER must be 'twilio' in production")
+        if self.sms_provider == "twilio":
+            if not self.twilio_account_sid or not self.twilio_api_key or not self.twilio_api_secret.get_secret_value():
+                raise ValueError("Twilio Account SID, API key, and API secret must be configured")
+            if bool(self.twilio_from_number) == bool(self.twilio_messaging_service_sid):
+                raise ValueError("Configure exactly one Twilio sender number or messaging service SID")
+        elif any((self.twilio_account_sid, self.twilio_api_key, self.twilio_api_secret.get_secret_value(), self.twilio_from_number, self.twilio_messaging_service_sid)):
+            raise ValueError("Twilio credentials require SMS_PROVIDER='twilio'")
+        self.trusted_proxy_cidrs = [str(ipaddress.ip_network(value, strict=False)) for value in self.trusted_proxy_cidrs]
         try:
             parsed = urlsplit(self.frontend_reset_url)
             parsed.port

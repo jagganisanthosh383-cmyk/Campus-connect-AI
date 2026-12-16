@@ -1,17 +1,23 @@
 """Small process-local auth protection helpers and SMTP reset delivery."""
 
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import hashlib
+import ipaddress
 import smtplib
 import ssl
 import threading
 import time
 
 from fastapi import HTTPException, Request, status
+from sqlalchemy import case, delete, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.models.entities import AuthRateLimit
 
 
 class WindowLimiter:
@@ -133,6 +139,122 @@ class WindowLimiter:
 
 
 auth_limiter = WindowLimiter()
+
+
+def client_ip(request: Request, settings: Settings | None = None) -> str:
+    """Use forwarded client addresses only when the immediate peer is trusted."""
+    settings = settings or get_settings()
+    peer = request.client.host if request.client else "unknown"
+    try:
+        peer_address = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    trusted = [ipaddress.ip_network(value) for value in settings.trusted_proxy_cidrs]
+    if not any(peer_address in network for network in trusted):
+        return str(peer_address)
+    forwarded = request.headers.get("x-forwarded-for", "")
+    try:
+        chain = [ipaddress.ip_address(part.strip()) for part in forwarded.split(",") if part.strip()]
+    except ValueError:
+        return str(peer_address)
+    if not chain:
+        return str(peer_address)
+    chain.append(peer_address)
+    while len(chain) > 1 and any(chain[-1] in network for network in trusted):
+        chain.pop()
+    return str(chain[-1])
+
+
+class DatabaseWindowLimiter:
+    """Atomic fixed-window limiter shared by all workers using the application DB."""
+
+    @staticmethod
+    def consume(
+        db: Session,
+        bucket: str,
+        key: str,
+        limit: int,
+        window_seconds: int,
+        *,
+        now: datetime | None = None,
+    ) -> datetime:
+        now = now or utc_now()
+        key_hash = token_digest(key)
+        cutoff = now.timestamp() - window_seconds
+        table = AuthRateLimit.__table__
+        dialect = db.get_bind().dialect.name
+        insert = mysql_insert if dialect == "mysql" else sqlite_insert if dialect == "sqlite" else None
+        if insert is None:
+            raise RuntimeError(f"Shared authentication rate limiting is unsupported for {dialect}")
+        stmt = insert(table).values(
+            bucket=bucket,
+            key_hash=key_hash,
+            window_started=now,
+            count=1,
+        )
+        expired = table.c.window_started < datetime.fromtimestamp(cutoff, timezone.utc)
+        if dialect == "mysql":
+            statement = stmt.on_duplicate_key_update(
+                count=case((expired, 1), else_=table.c.count + 1),
+                window_started=case((expired, now), else_=table.c.window_started),
+            )
+        else:
+            statement = stmt.on_conflict_do_update(
+                index_elements=[table.c.bucket, table.c.key_hash],
+                set_={
+                    "window_started": case((expired, now), else_=table.c.window_started),
+                    "count": case((expired, 1), else_=table.c.count + 1),
+                },
+            )
+        db.execute(statement)
+        row = db.execute(
+            select(table.c.window_started, table.c.count).where(
+                table.c.bucket == bucket, table.c.key_hash == key_hash
+            )
+        ).one()
+        if now.minute % 10 == 0 and now.second < 5:
+            db.execute(
+                delete(table).where(
+                    table.c.window_started < now - timedelta(days=2)
+                )
+            )
+        db.commit()
+        if row.count > limit:
+            window_started = row.window_started
+            if window_started.tzinfo is None:
+                window_started = window_started.replace(tzinfo=timezone.utc)
+            retry_after = max(1, int(window_seconds - (now - window_started).total_seconds()))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many requests. Please try again shortly.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        window_started = row.window_started
+        return window_started.replace(tzinfo=timezone.utc) if window_started.tzinfo is None else window_started
+
+    @staticmethod
+    def clear_reservation(
+        db: Session, bucket: str, key: str, window_started: datetime
+    ) -> None:
+        db.execute(
+            delete(AuthRateLimit).where(
+                AuthRateLimit.bucket == bucket,
+                AuthRateLimit.key_hash == token_digest(key),
+                AuthRateLimit.window_started == window_started,
+            )
+        )
+
+    @staticmethod
+    def clear(db: Session, bucket: str, key: str) -> None:
+        db.execute(
+            delete(AuthRateLimit).where(
+                AuthRateLimit.bucket == bucket,
+                AuthRateLimit.key_hash == token_digest(key),
+            )
+        )
+
+
+shared_auth_limiter = DatabaseWindowLimiter()
 
 
 def token_digest(value: str) -> str:

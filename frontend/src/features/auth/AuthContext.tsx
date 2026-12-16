@@ -7,6 +7,7 @@ interface AuthContextValue {
   accessToken: string | null
   isAuthenticated: boolean
   login: (credentials: LoginRequest) => Promise<UserAccount>
+  loginWithMobileOtp: (mobileNumber: string, otp: string) => Promise<UserAccount>
   changePassword: (currentPassword: string, newPassword: string) => Promise<UserAccount>
   logout: () => void
   request: <T>(path: string, options?: RequestInit) => Promise<T>
@@ -42,10 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timeout)
   }, [expiresAt, logout])
 
-  const login = useCallback(async (credentials: LoginRequest) => {
-    const tokenResponse = await apiRequest<TokenResponse>('/auth/login', {
-      method: 'POST', body: JSON.stringify(credentials),
-    })
+  const acceptToken = useCallback(async (tokenResponse: TokenResponse) => {
     if (tokenResponse.token_type !== 'bearer' || typeof tokenResponse.access_token !== 'string' ||
       !tokenResponse.access_token || !Number.isFinite(tokenResponse.expires_in) || tokenResponse.expires_in <= 0) {
       throw new Error('The sign-in response was not valid. Please try again.')
@@ -60,6 +58,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setExpiresAt(Date.now() + tokenResponse.expires_in * 1000)
     return account
   }, [])
+
+  const login = useCallback(async (credentials: LoginRequest) => {
+    const tokenResponse = await apiRequest<TokenResponse>('/auth/login', {
+      method: 'POST', body: JSON.stringify(credentials),
+    })
+    return acceptToken(tokenResponse)
+  }, [acceptToken])
+
+  const loginWithMobileOtp = useCallback(async (mobileNumber: string, otp: string) => {
+    const tokenResponse = await apiRequest<TokenResponse>('/auth/mobile/verify-otp', {
+      method: 'POST', body: JSON.stringify({ mobile_number: mobileNumber, otp }),
+    })
+    return acceptToken(tokenResponse)
+  }, [acceptToken])
 
   const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
     if (!accessToken) throw new ApiError('Your session has ended. Sign in again.', 401)
@@ -89,8 +101,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [accessToken, logout])
 
   const value = useMemo<AuthContextValue>(() => ({
-    user, accessToken, isAuthenticated: Boolean(user && accessToken), login, changePassword, logout, request,
-  }), [user, accessToken, login, changePassword, logout, request])
+    user, accessToken, isAuthenticated: Boolean(user && accessToken), login, loginWithMobileOtp, changePassword, logout, request,
+  }), [user, accessToken, login, loginWithMobileOtp, changePassword, logout, request])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
